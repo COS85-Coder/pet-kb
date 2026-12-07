@@ -1,0 +1,8 @@
+# 采集到的文章正文（第三方内容，不公开转载）
+data/articles.jsonl
+data/articles_tagged.jsonl
+
+# 本地临时
+__pycache__/
+*.pyc
+.DS_Store

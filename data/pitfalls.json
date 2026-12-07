@@ -1,0 +1,172 @@
+{
+  "meta": {
+    "name": "桌宠开发踩坑库",
+    "source_project": "Whale-Pet (Electron + PIXI + Live2D + FastAPI)",
+    "updated": "2026-12-07",
+    "note": "每条都来自真实调试过程：现象 -> 根因 -> 解法 -> 怎么验证。不是转述教程。"
+  },
+  "categories": [
+    {"id": "render", "name": "渲染与模型"},
+    {"id": "window", "name": "窗口与系统"},
+    {"id": "backend", "name": "后端与接口"},
+    {"id": "llm", "name": "LLM 与提示词"},
+    {"id": "build", "name": "构建与发布"},
+    {"id": "interact", "name": "交互与 UI"}
+  ],
+  "items": [
+    {
+      "id": "pit-001",
+      "title": "帧号在动，贴图不动",
+      "category": "render",
+      "stack": ["PIXI.js"],
+      "symptom": "走路动画帧计数正常递增，画面里的角色却一动不动，一直是同一帧。",
+      "root_cause": "把动画帧切到 0 速度后调用 PIXI 的 AnimatedSprite.update()，PIXI 内部有个前置判断：animationSpeed === 0 时直接 return，整个 update 被跳过，所以 currentFrame 变了但 texture 没跟着换。",
+      "fix": "不走 update 自动播放，改为手动 gotoAndStop(idx) 后直接赋 model.texture = model.textures[idx]。",
+      "verify": "加断言比对 model.texture 和 model.textures[currentFrame] 是否同一个对象，跑 100 帧不漂移才算过。",
+      "tags": ["spritesheet", "animation", "pixi"]
+    },
+    {
+      "id": "pit-002",
+      "title": "换模型后只露半张脸",
+      "category": "render",
+      "stack": ["PIXI.js", "Live2D"],
+      "symptom": "Q版换到 Live2D 时报 petInsetCache is not defined，模型被裁掉一半。",
+      "root_cause": "petInsetCache 定义在气泡模块的作用域里，switchModel() 在另一个模块去读它，跨作用域取值拿不到。",
+      "fix": "把它提到模块级 Map，并暴露 window.petInvalidateRect() 供外部失效；fit() 里对算出来的 scale 加 0.05~2.0 区间判断，越界就回退到 LAST_GOOD_FIT。",
+      "verify": "两种模型来回切 5 次，每次 fit 后的 scale 与包围盒都打印出来比对。",
+      "tags": ["scope", "live2d", "fit"]
+    },
+    {
+      "id": "pit-003",
+      "title": "比例调的最后一个坑：别用直觉当下限",
+      "category": "render",
+      "stack": ["PIXI.js", "Live2D"],
+      "symptom": "给缩放加了个 0.3 的地板值，结果宠物怎么摆都贴不到底边，还偏小。",
+      "root_cause": "真实贴合需要的 scale 是 0.2003（大鲸鱼模型）和 0.1854（Q版帧），0.3 的地板值把它们全拦在外面。",
+      "fix": "去掉硬编码地板，改成按包围盒和可用区域量出来的值，只保留合理性区间防呆。",
+      "verify": "记录每次 fit 输出的 scale，和目测贴合度对照；两种皮肤各测一遍。",
+      "tags": ["scale", "fit", "measurement"]
+    },
+    {
+      "id": "pit-004",
+      "title": "气泡尺寸写死在像素皮肤的帧大小上",
+      "category": "interact",
+      "stack": ["PIXI.js", "Live2D"],
+      "symptom": "Q版皮肤下气泡位置正常，换上 Live2D 后气泡直接压在头上，宽度也离谱。",
+      "root_cause": "气泡的定位和宽度按 320×320 的 sprite 帧硬算的，Live2D 的可视区域和坐标系完全不同。",
+      "fix": "抽出 getPetRect() 统一抽象：像素皮肤返回 sprite 尺寸×scale，Live2D 用 model.getBounds()×scale，气泡只认这个接口。",
+      "verify": "两套皮肤分别截图，量气泡底边与头顶的距离。",
+      "tags": ["bubble", "abstraction", "live2d"]
+    },
+    {
+      "id": "pit-005",
+      "title": "Live2D 包围盒顶部有几十像素透明边",
+      "category": "render",
+      "stack": ["Live2D", "pixi-live2d-display"],
+      "symptom": "按包围盒把模型贴到底，头顶却空出一截，看起来悬空。",
+      "root_cause": "模型 bbox 把 47px 左右的透明边算进去了，包围盒不等于可见像素。",
+      "fix": "这一层 inset 取 0，不要再去减透明边；高度以 bbox 为准，靠视觉微调而非硬减。",
+      "verify": "打印 bbox 上下边界，和截图里可见的头顶像素位置对照。",
+      "tags": ["bbox", "live2d", "inset"]
+    },
+    {
+      "id": "pit-006",
+      "title": "两段气泡文字重影",
+      "category": "interact",
+      "stack": ["CSS"],
+      "symptom": "上一句话还没消失，下一句已经淡入，两段文字叠在一起像重影。",
+      "root_cause": "交叉淡化做了 300ms 重叠过渡，新旧两个气泡同时可见。",
+      "fix": "改成硬切：maxBoxes 固定为 1，multiBoxFrames 置 0，旧的立即移除，新的直接 is-hard 进场。",
+      "verify": "连续快速触发 5 句话，逐帧检查 DOM 里气泡元素数量始终为 1。",
+      "tags": ["bubble", "css", "transition"]
+    },
+    {
+      "id": "pit-007",
+      "title": "PyInstaller 打包的假成功",
+      "category": "build",
+      "stack": ["Python", "PyInstaller", "Windows"],
+      "symptom": "构建日志全是成功，exe 的行为一点没变，加的功能压根没进去。",
+      "root_cause": "旧 exe 正被进程占用，PyInstaller 写不进去，但进程退出码仍然是 0，看起来是成功。",
+      "fix": "构建前先 Stop-Process 杀掉占用进程，构建后核对 exe 的修改时间戳和字节数，不核对不算完成。",
+      "verify": "时间戳比构建开始时间新、字节数和上次不同，两个都满足才认为产物真的更新了。",
+      "tags": ["pyinstaller", "windows", "false-success"]
+    },
+    {
+      "id": "pit-008",
+      "title": "模型编造自己会做的动作",
+      "category": "llm",
+      "stack": ["LLM", "Prompt"],
+      "symptom": "用户问能不能转个圈，模型答「本鲸娘可以转个圈圈给你看看」，程序里根本没有这个动作。",
+      "root_cause": "提示词只描述了能做什么，没有规定做不到时该怎么答，模型就顺着用户的话编。",
+      "fix": "在提示词里加硬约束：第一句必须是「这个我还做不到。」，不许承诺未实现的动作。",
+      "verify": "连续问 4 个未实现动作，4 次都要命中固定句式，命中率不到 4/4 就继续改提示词。",
+      "tags": ["hallucination", "prompt", "constraint"]
+    },
+    {
+      "id": "pit-009",
+      "title": "整窗拖拽区把点击全吃了",
+      "category": "window",
+      "stack": ["Electron", "CSS"],
+      "symptom": "给窗口设了 -webkit-app-region: drag 之后，模型上的点击、触摸全都没反应。",
+      "root_cause": "drag 区域由系统窗口管理器处理，鼠标事件在页面层就被吞掉，JS 收不到。",
+      "fix": "不用 app-region 拖拽，改由 preload 在按下/移动时把屏幕坐标发给主进程，主进程调 win.setPosition 移动窗口。",
+      "verify": "拖拽能移动窗口的同时，模型上的点击事件仍能正常触发。",
+      "tags": ["electron", "drag", "event"]
+    },
+    {
+      "id": "pit-010",
+      "title": "切换皮肤后窗口高度被重置回去",
+      "category": "window",
+      "stack": ["Electron"],
+      "symptom": "托盘切到 Q版，窗口刚缩好又被弹回原来的高度。",
+      "root_cause": "页面加载完成时会发 win:set-height，切皮肤过程中这个延迟消息把新高度覆盖了。",
+      "fix": "切皮肤后 3 秒内忽略 win:set-height，过了窗口期再恢复响应。",
+      "verify": "连续切皮肤 6 次，每次记录最终窗口高度是否与皮肤匹配。",
+      "tags": ["electron", "race-condition", "skin"]
+    },
+    {
+      "id": "pit-011",
+      "title": "大文件把仓库撑爆，历史清不掉",
+      "category": "build",
+      "stack": ["git", "GitHub"],
+      "symptom": "push 被 GitHub 拒收，提示单文件超过 100MB。",
+      "root_cause": "模型和打包产物曾经被提交进历史，光删工作区文件没用，历史里还在。",
+      "fix": ".gitignore 隔离 static/models、dist_backend、.env；用清理工具重写历史后强推；提交前跑一遍文件大小检查。",
+      "verify": "git ls-tree -r -l HEAD 检查最大文件，超过 50MB 的单列出来再决定去留。",
+      "tags": ["git", "github", "large-file"]
+    },
+    {
+      "id": "pit-012",
+      "title": "皮肤选择的优先级打架",
+      "category": "backend",
+      "stack": ["FastAPI", "Electron"],
+      "symptom": "托盘切了皮肤，重启后又变回原来的。",
+      "root_cause": "环境变量 PET_PIXEL 和设置项 UI_SKIN 同时存在，谁生效没定清楚。",
+      "fix": "定死优先级：PET_PIXEL 最高且此时菜单项置灰，否则以 UI_SKIN 为准并写回 .env。",
+      "verify": "三种情况各测：只设 env、只设 UI_SKIN、两个都设，重启看实际皮肤。",
+      "tags": ["config", "precedence", "env"]
+    },
+    {
+      "id": "pit-013",
+      "title": "长句子在气泡里撑破三行",
+      "category": "interact",
+      "stack": ["CSS", "JS"],
+      "symptom": "模型偶尔回一整段，气泡被撑得很长，盖住半个屏幕。",
+      "root_cause": "只限制了提示词字数，前端没有按实际宽度做预算。",
+      "fix": "宽度按宠物宽度算 floor(petW*0.95)，停留时间按字数 clamp(chars*120, 2000, 5000)，超出三行的部分不显示。",
+      "verify": "用 10 字、30 字、60 字的文本各测一次，量气泡高度与停留时长。",
+      "tags": ["bubble", "layout", "clamp"]
+    },
+    {
+      "id": "pit-014",
+      "title": "点身体和点头分不清",
+      "category": "interact",
+      "stack": ["JS"],
+      "symptom": "点哪里都是同一句话，摸头摸手没区别。",
+      "root_cause": "只有一个整体命中盒，没有按部位切成多个区域。",
+      "fix": "按相对比例切六个区域，优先级 head>ear>face>hand>body>foot，每个区域各自一套台词，加 3s/30s 冷却防刷。",
+      "verify": "六个区域各点 3 次，记录触发的台词 id 是否落在对应区域，冷却是否生效。",
+      "tags": ["hitbox", "priority", "cooldown"]
+    }
+  ]
+}
