@@ -90,7 +90,7 @@ def extract_problems(a, limit=6):
         if not any(w in low for ws in STACK_RULES.values() for w in ws) and \
            not any(k in p for k in ["穿透", "窗口", "气泡", "帧", "模型", "打包", "接口"]):
             continue
-        found.append(p)
+        found.append(p[:140] + ("…" if len(p) > 140 else ""))
         if len(found) >= limit:
             break
     return found
